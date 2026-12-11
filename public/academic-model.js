@@ -40,6 +40,7 @@ const Academic = (() => {
   const ids=participantIds(d,l);ensure(ids.length<=l.capacity,'人数超过课次容量。');for(const id of ids)studentConflict(d,id,l);
  }
  function linked(d,kind,id){
+  if(typeof Family!=='undefined'&&Family.linked(d,kind,id))return true;
   if(typeof Teaching!=='undefined'&&Teaching.linked(d,kind,id))return true;
   if(kind==='students')return d.advisors.some(a=>a.studentId===id)||d.enrollments.some(e=>e.studentId===id)||d.bookings.some(b=>b.studentId===id)||d.attendance.some(a=>a.studentId===id)||d.makeups.some(m=>m.studentId===id)||d.lessons.some(l=>(l.studentIds||[]).includes(id));
   if(kind==='classes')return d.lessons.some(l=>l.classId===id)||d.enrollments.some(e=>e.classId===id)||d.advisors.some(a=>a.classId===id)||(d.trials||[]).some(t=>t.classId===id);
@@ -69,7 +70,7 @@ const Academic = (() => {
  function leave(d,v){const e=d.enrollments.find(e=>e.id===v.enrollmentId&&e.status==='在班');ensure(e,'在班记录不存在。');e.status='已退班';e.leftAt=now();for(const l of d.lessons.filter(l=>l.classId===e.classId&&l.status!=='已取消'&&l.date+'T'+l.start>wallNow()&&!d.attendance.some(a=>a.lessonId===l.id))){l.studentIds=(l.studentIds||[]).filter(id=>id!==e.studentId);}return e;}
  function validDate(v){ensure(/^\d{4}-\d{2}-\d{2}$/.test(v),'请填写有效日期。');const d=new Date(v+'T12:00:00Z');ensure(!Number.isNaN(d.getTime())&&d.toISOString().slice(0,10)===v,'日期不存在。');}
  function saveLesson(d,v){
-  const old=v.id?d.lessons.find(l=>l.id===v.id):null;ensure(!v.id||old,'课次不存在。');ensure(!old||old.status!=='已取消','已取消课次不能编辑，请新建课次。');ensure(!old||!d.attendance.some(a=>a.lessonId===old.id),'已点名课次不能改排；可修正点名。');
+  const old=v.id?d.lessons.find(l=>l.id===v.id):null;ensure(!old||typeof Family==='undefined'||!Family.linked(d,'lessons',old.id),'课次已有家校点评或评价，不能改排。');ensure(!v.id||old,'课次不存在。');ensure(!old||old.status!=='已取消','已取消课次不能编辑，请新建课次。');ensure(!old||!d.attendance.some(a=>a.lessonId===old.id),'已点名课次不能改排；可修正点名。');
   const c=getClass(d,v.classId),course=classCourse(d,c.id);ensure(c.status!=='已结业'&&course&&course.status!=='停用','班级已结业或课程未关联/已停用，不能排课。');
   validDate(v.date);ensure(/^([01]\d|2[0-3]):[0-5]\d$/.test(v.start)&&/^([01]\d|2[0-3]):[0-5]\d$/.test(v.end)&&v.start<v.end,'开始、结束时间无效。');const hours=decimal(v.hours,'课时',24);ensure(hours>0,'课时必须大于 0。');const teacher=text(v.teacher),room=text(v.room);ensure(teacher&&room,'请填写老师和教室。');
   ensure(!old||old.classId===c.id||!d.bookings.some(b=>b.lessonId===old.id)&&!d.makeups.some(m=>m.lessonId===old.id),'已有约课或补课关联，不能更换班级。');
@@ -78,7 +79,7 @@ const Academic = (() => {
   for(const m of d.makeups.filter(m=>m.lessonId===l.id&&m.status!=='已取消')){const source=getLesson(d,m.fromLessonId);ensure(l.date+'T'+l.start>source.date+'T'+source.end&&l.courseId===source.courseId,'改排不能让补课早于原课或改变课程。');}
   if(old)d.lessons[d.lessons.indexOf(old)]=l;else d.lessons.push(l);return l;
  }
- function cancelLesson(d,id){const l=activeLesson(d,id);ensure(!d.attendance.some(a=>a.lessonId===id),'已点名课次不能取消。');l.status='已取消';l.cancelledAt=now();for(const b of d.bookings.filter(b=>b.lessonId===id&&b.status==='已预约')){b.status='已取消';b.cancelledAt=now();}for(const m of d.makeups.filter(m=>m.lessonId===id&&m.status==='待补课')){m.status='已取消';m.cancelledAt=now();}return l;}
+ function cancelLesson(d,id){const l=activeLesson(d,id);ensure(typeof Family==='undefined'||!Family.linked(d,'lessons',id),'课次已有家校点评或评价，不能取消。');ensure(!d.attendance.some(a=>a.lessonId===id),'已点名课次不能取消。');l.status='已取消';l.cancelledAt=now();for(const b of d.bookings.filter(b=>b.lessonId===id&&b.status==='已预约')){b.status='已取消';b.cancelledAt=now();}for(const m of d.makeups.filter(m=>m.lessonId===id&&m.status==='待补课')){m.status='已取消';m.cancelledAt=now();}return l;}
  function book(d,v){const l=activeLesson(d,v.lessonId),s=activeStudent(d,v.studentId);ensure(l.date+'T'+l.end>wallNow(),'已结束课次不能约课。');ensure(!d.attendance.some(a=>a.lessonId===l.id),'已点名课次不能新增约课。');ensure(!participantIds(d,l).includes(s.id),'学员已在该课次名单。');ensure(participantIds(d,l).length<l.capacity,'课次已满。');studentConflict(d,s.id,l);const b={id:uid(),lessonId:l.id,studentId:s.id,studentName:s.name,status:'已预约',at:now()};d.bookings.push(b);return b;}
  function cancelBooking(d,id){const b=d.bookings.find(b=>b.id===id&&b.status==='已预约');ensure(b,'有效约课记录不存在。');ensure(!d.attendance.some(a=>a.lessonId===b.lessonId&&a.studentId===b.studentId),'已点名约课不能取消。');b.status='已取消';b.cancelledAt=now();return b;}
  function markAttendance(d,v){
