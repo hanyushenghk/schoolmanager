@@ -6,7 +6,7 @@ const eq=(a,b,m)=>{assert.deepEqual(a,b,m);checks++;};
 const fail=(fn,m,d)=>{const before=d&&JSON.stringify(d);assert.throws(fn,undefined,m);if(d)assert.equal(JSON.stringify(d),before,m+' must not mutate');checks++;};
 const date=offset=>new Date(Date.UTC(2026,11,11+offset)).toISOString().slice(0,10);
 const RealDate=Date;
-function withNow(iso,fn){global.Date=class extends RealDate{constructor(...args){super(...(args.length?args:[iso]));}static now(){return new RealDate(iso).getTime();}};try{return fn();}finally{global.Date=RealDate;}}
+function withNow(iso,fn){const previousDate=global.Date;global.Date=class extends RealDate{constructor(...args){super(...(args.length?args:[iso]));}static now(){return new RealDate(iso).getTime();}};try{return fn();}finally{global.Date=previousDate;}}
 withNow('2026-12-11T04:00:00Z',()=>{
 const d=A.migrate({students:[{id:'s1',name:'甲',status:'在读'},{id:'s2',name:'乙',status:'在读'},{id:'s3',name:'丙',status:'在读'},{id:'stop',name:'停课',status:'停课'}],courses:[],classes:[],trials:[],ledger:[{id:'preserve',cents:12345}],sourceImports:[{id:'source'}]});
 eq(d.ledger,[{id:'preserve',cents:12345}],'migration retains finance');eq(d.sourceImports,[{id:'source'}],'migration retains provenance');ok(A.collections.every(k=>Array.isArray(d[k])),'collections initialized');
