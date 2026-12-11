@@ -1,0 +1,96 @@
+'use strict';
+const frontdeskRoutes=['收费','结转','退费','订单管理','积分管理','转校管理','套餐设置','公告与通知','学员信息导入'];
+let fdTab='',fdSearch='',fdImportText='',fdImportPreview=[];
+const fdMoney=c=>(c/100).toFixed(2);
+const fdDate=s=>s?new Date(s).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false}):'—';
+const fdOptions=(items,value='')=>items.map(([id,name])=>`<option value="${escapeHTML(id)}" ${String(id)===String(value)?'selected':''}>${escapeHTML(name)}</option>`).join('');
+const fdInput=(key,label,type='text',value='',required=true)=>`<label class="field">${label}${required?' *':''}<input name="${key}" type="${type}" value="${escapeHTML(value)}" ${required?'required':''} ${type==='number'?'step="0.01" min="0"':''} maxlength="300"></label>`;
+const fdSelect=(key,label,items,value='',required=true)=>`<label class="field">${label}${required?' *':''}<select name="${key}" ${required?'required':''}><option value="">请选择</option>${fdOptions(items,value)}</select></label>`;
+const fdStudents=()=>data.students.map(s=>[s.id,s.name+(s.code?' · '+s.code:'')]);
+const fdCourses=()=>data.courses.filter(c=>c.status!=='停用').map(c=>[c.id,c.name]);
+function fdCommit(action){try{const draft=structuredClone(data);const result=action(draft);if(!save(draft))return false;$('#fd-dialog')?.close();renderFrontdesk();toast(typeof result==='string'?result:'已保存到当前浏览器');return true;}catch(e){const target=$('#fd-error');if(target)target.textContent=e.message;else toast(e.message);return false;}}
+function fdDialog(title,html,onSubmit,setup){$('#fd-dialog')?.remove();const dialog=document.createElement('dialog');dialog.id='fd-dialog';dialog.className='trial-dialog';dialog.innerHTML=`<form id="fd-form"><div class="dialog-title"><h2>${escapeHTML(title)}</h2><button type="button" data-fd-close aria-label="关闭业务表单">×</button></div>${html}<p id="fd-error" role="alert" class="danger"></p><div class="dialog-actions"><button type="button" data-fd-close>取消</button>${onSubmit?'<button class="primary" type="submit">确认保存</button>':''}</div></form>`;document.body.append(dialog);dialog.querySelectorAll('[data-fd-close]').forEach(b=>b.onclick=()=>dialog.close());const form=$('#fd-form');form.onsubmit=e=>{e.preventDefault();if(onSubmit)onSubmit(Object.fromEntries(new FormData(form)),form);};setup?.(form);dialog.showModal();}
+function fdTable(headers,rows){const container=$('#fd-table');function paint(){const q=fdSearch.trim().toLowerCase(),visible=rows.filter(r=>r.cells.join(' ').toLowerCase().includes(q));container.innerHTML=`<div class="table-wrap"><table><thead><tr>${headers.map(h=>`<th>${escapeHTML(h)}</th>`).join('')}<th>操作</th></tr></thead><tbody>${visible.map(r=>`<tr>${r.cells.map(c=>`<td>${escapeHTML(c??'')||'—'}</td>`).join('')}<td>${r.actions||'—'}</td></tr>`).join('')||`<tr><td class="empty" colspan="${headers.length+1}">暂无符合条件的记录</td></tr>`}</tbody></table></div><div class="table-footer">显示 ${visible.length} 条 / 共 ${rows.length} 条</div>`;container.querySelectorAll('[data-action]').forEach(b=>b.onclick=()=>fdAction(b.dataset.action,b.dataset.id));}$('#fd-search').oninput=e=>{fdSearch=e.target.value;paint();};$('#fd-export').onclick=()=>download(rows.filter(r=>r.cells.join(' ').toLowerCase().includes(fdSearch.trim().toLowerCase())).map(r=>Object.fromEntries(headers.map((h,i)=>[h,r.cells[i]]))),current+'-记录.json');paint();}
+const fdButton=(action,id,label,danger=false)=>`<button ${danger?'class="danger"':''} data-action="${action}" data-id="${escapeHTML(id)}">${label}</button>`;
+function renderFrontdesk(){
+ const subtitles={'收费':'登记模拟收款，按订单累计付款并保留课程金额余额。','订单管理':'创建课程或套餐订单，查看付款进度与订单明细。','退费':'从已收款的课程余额退费，保留原订单和退费流水。','结转':'同一学员的课程金额余额转移，保留来源订单。','积分管理':'积分增减、清零和明细查询。','转校管理':'记录校区变更，学员历史业务仍保留。','套餐设置':'组合课程、设置售价和启停状态。','公告与通知':'维护草稿和站内发布记录；不发送短信、微信或邮件。','学员信息导入':'上传 CSV、检查预览后一次性导入；不会覆盖已有学员。'};
+ const tabMap={'收费':['待收款订单','收款流水','课程余额'],'积分管理':['积分余额','积分明细'],'公告与通知':['全部','草稿','已发布','已撤回'],'转校管理':['转校记录','学员校区']};const tabs=tabMap[current]||[];if(!tabs.includes(fdTab))fdTab=tabs[0]||'';
+ const primary={'收费':'登记收款','订单管理':'创建订单','退费':'登记退费','结转':'新增结转','积分管理':'调整积分','转校管理':'办理转校','套餐设置':'新增套餐','公告与通知':'新增公告 / 通知'};
+ $('#main').innerHTML=`<div class="title-row"><div><div class="eyebrow">FRONT DESK</div><h1>${current}</h1><p class="muted">${subtitles[current]}</p></div>${primary[current]?`<button class="primary" id="fd-primary">＋ ${primary[current]}</button>`:''}</div>${['收费','结转','退费','订单管理'].includes(current)?'<p class="fd-note">金额操作仅用于本地测试记账，不会发起真实支付或银行退款。余额为本测试版登记的金额，尚未对接课消扣费。</p>':''}${tabs.length?`<div class="trial-tabs">${tabs.map(t=>`<button class="${fdTab===t?'active':''}" data-fd-tab="${t}">${t}</button>`).join('')}</div>`:''}<section class="card">${current==='学员信息导入'?'<div id="fd-import"></div>':`<div class="toolbar"><input id="fd-search" aria-label="搜索业务记录" placeholder="搜索学员、单号、课程或状态" value="${escapeHTML(fdSearch)}"><button id="fd-export">导出当前列表 JSON</button></div><div id="fd-table"></div>`}</section>`;
+ document.querySelectorAll('[data-fd-tab]').forEach(b=>b.onclick=()=>{fdTab=b.dataset.fdTab;fdSearch='';renderFrontdesk();});if($('#fd-primary'))$('#fd-primary').onclick=()=>fdAction(current,'');
+ if(current==='学员信息导入')return renderStudentImport();
+ if(current==='订单管理'||current==='收费'&&fdTab==='待收款订单'){
+  const orders=[...data.orders].reverse().filter(o=>current==='订单管理'||(!o.closed&&FrontDesk.totals(data,o).due>0&&!FrontDesk.totals(data,o).refunded));
+  fdTable(['订单编号','学员','项目','应收','已收','已退','待付','状态','创建时间'],orders.map(o=>{const t=FrontDesk.totals(data,o);return {cells:[o.number,o.studentName,o.title,fdMoney(o.totalCents),fdMoney(t.paid),fdMoney(t.refunded),o.closed?'已关闭':t.refunded?'退款后停收':fdMoney(t.due),t.status,fdDate(o.createdAt)],actions:fdButton('order-detail',o.id,'明细')+(!o.closed&&t.due>0&&!t.refunded?fdButton('pay',o.id,'收款'):'')+(!o.closed&&!t.paid?fdButton('close',o.id,'关闭',true):'')};}));
+ }else if(current==='收费'&&fdTab==='课程余额'){
+  fdTable(['学员','订单编号','课程','可用金额'],FrontDesk.balances(data).map(b=>({cells:[b.studentName,data.orders.find(o=>o.id===b.orderId)?.number,b.courseName,fdMoney(b.cents)]})));
+ }else if(['收费','结转','退费'].includes(current)){
+  const kinds=current==='收费'?['payment']:current==='退费'?['refund']:['transfer_out','transfer_in'];
+  fdTable(['时间','学员','订单编号','课程','类型','金额变动','方式','原因 / 备注'],[...data.ledger].reverse().filter(l=>kinds.includes(l.kind)).map(l=>({cells:[fdDate(l.at),l.studentName,data.orders.find(o=>o.id===l.orderId)?.number,l.courseName,({payment:'收款',refund:'退费',transfer_out:'结转出',transfer_in:'结转入'})[l.kind],fdMoney(l.cents),l.method,l.note]})));
+ }else if(current==='积分管理'){
+  if(fdTab==='积分余额')fdTable(['学员','学号','积分余额'],data.students.map(s=>({cells:[s.name,s.code,FrontDesk.pointsBalance(data,s.id)],actions:fdButton('points',s.id,'调整')})));
+  else fdTable(['时间','学员','积分变动','变动后余额','原因'],[...data.points].reverse().map(p=>({cells:[fdDate(p.at),p.studentName,p.delta,p.balance,p.reason]})));
+ }else if(current==='转校管理'){
+  if(fdTab==='学员校区')fdTable(['学员','学号','当前校区'],data.students.map(s=>({cells:[s.name,s.code,s.campus||'指南针测试校区'],actions:fdButton('transfer',s.id,'转校')})));
+  else fdTable(['时间','学员','原校区','目标校区','原因'],[...data.transfers].reverse().map(t=>({cells:[fdDate(t.at),t.studentName,t.fromCampus,t.toCampus,t.reason]})));
+ }else if(current==='套餐设置'){
+  fdTable(['套餐名称','课程组合','售价','状态','更新时间'],data.packages.map(p=>({cells:[p.name,p.items.map(i=>`${i.name} × ${i.quantity}`).join('、'),fdMoney(p.priceCents),p.status,fdDate(p.updatedAt)],actions:fdButton('package',p.id,'编辑')+fdButton('package-toggle',p.id,p.status==='启用'?'停用':'启用')})));
+ }else if(current==='公告与通知'){
+  fdTable(['标题','类型','发布范围','状态','更新时间'],[...data.notices].reverse().filter(n=>fdTab==='全部'||n.status===fdTab).map(n=>({cells:[n.title,n.type,n.audience,n.status,fdDate(n.updatedAt)],actions:fdButton('notice-view',n.id,'查看')+fdButton('notice',n.id,'编辑')+fdButton('notice-toggle',n.id,n.status==='已发布'?'撤回':'发布')})));
+ }
+}
+function fdAction(action,id){
+ if(action==='订单管理')return fdOrderForm();
+ if(action==='收费'||action==='pay')return fdPaymentForm(id);
+ if(action==='结转'||action==='退费')return fdBalanceForm(action);
+ if(action==='积分管理'||action==='points')return fdPointsForm(id);
+ if(action==='转校管理'||action==='transfer')return fdTransferForm(id);
+ if(action==='套餐设置'||action==='package')return fdPackageForm(id);
+ if(action==='公告与通知'||action==='notice')return fdNoticeForm(id);
+ if(action==='close')return fdDialog('关闭未付款订单',fdInput('reason','关闭原因'),v=>fdCommit(d=>FrontDesk.closeOrder(d,id,v.reason)));
+ if(action==='order-detail'){
+  const o=data.orders.find(o=>o.id===id),t=FrontDesk.totals(data,o);
+  return fdDialog('订单明细',`<p>${escapeHTML(o.number)} · ${escapeHTML(o.studentName)}</p><p class="muted">${escapeHTML(t.status)} · 应收 ${fdMoney(o.totalCents)} · 已收 ${fdMoney(t.paid)} · 已退 ${fdMoney(t.refunded)}</p><div class="fd-detail">${o.lines.map(l=>`<p>${escapeHTML(l.name)} × ${l.quantity}　${fdMoney(l.amountCents)} 元</p>`).join('')}</div><p>预计交费日：${escapeHTML(o.dueDate)||'—'}</p><p>备注：${escapeHTML(o.note)||'—'}</p>${o.closeReason?`<p>关闭原因：${escapeHTML(o.closeReason)}</p>`:''}<button type="button" id="fd-receipt">导出订单和流水</button>`,null,()=>{$('#fd-receipt').onclick=()=>download({order:o,totals:t,transactions:data.ledger.filter(l=>l.orderId===o.id)},o.number+'.json');});
+ }
+ if(action==='package-toggle'){const p=data.packages.find(p=>p.id===id);return fdCommit(d=>{d.packages.find(p=>p.id===id).status=p.status==='启用'?'停用':'启用';});}
+ if(action==='notice-toggle'){const n=data.notices.find(n=>n.id===id),status=n.status==='已发布'?'已撤回':'已发布';if(confirm(`${status==='已发布'?'发布':'撤回'}站内记录「${n.title}」？不会发送外部消息。`))return fdCommit(d=>FrontDesk.notice(d,{...n,status}));return;}
+ if(action==='notice-view'){const n=data.notices.find(n=>n.id===id);return fdDialog(n.title,`<p class="muted">${escapeHTML(n.type)} · ${escapeHTML(n.audience)} · ${escapeHTML(n.status)}</p><div class="fd-body">${escapeHTML(n.body)}</div>`,null);}
+}
+function fdOrderForm(){
+ fdDialog('创建订单',`<div class="trial-form-grid">${fdSelect('studentId','学员',fdStudents())}${fdSelect('productType','项目类型',[['course','课程'],['package','套餐']],'course')}${fdSelect('courseId','课程',fdCourses())}${fdSelect('packageId','套餐',data.packages.filter(p=>p.status==='启用').map(p=>[p.id,p.name+' · '+fdMoney(p.priceCents)+'元']),'',false)}${fdInput('quantity','数量','number','1')}${fdInput('discount','优惠金额','number','0')}${fdInput('dueDate','预计交费日','date','',false)}${fdInput('note','备注','text','',false)}</div><p id="fd-order-estimate" class="fd-note"></p>`,v=>fdCommit(d=>FrontDesk.createOrder(d,v)),form=>{
+  const type=form.elements.productType,update=()=>{form.elements.courseId.disabled=type.value==='package';form.elements.courseId.required=type.value==='course';form.elements.packageId.disabled=type.value!=='package';form.elements.packageId.required=type.value==='package';try{const base=type.value==='package'?data.packages.find(p=>p.id===form.elements.packageId.value)?.priceCents:FrontDesk.money(data.courses.find(c=>c.id===form.elements.courseId.value)?.price||'0');const total=(base||0)*Number(form.elements.quantity.value)-FrontDesk.money(form.elements.discount.value||'0');$('#fd-order-estimate').textContent='预计应收：'+fdMoney(total)+' 元（保存时再次校验）';}catch{$('#fd-order-estimate').textContent='请填写有效数量和金额。';}};form.oninput=update;update();
+ });
+}
+function fdPaymentForm(orderId=''){
+ const orders=data.orders.filter(o=>{const t=FrontDesk.totals(data,o);return !o.closed&&t.due>0&&!t.refunded;});
+ if(!orders.length){toast('没有待付款订单，请先到订单管理创建订单');return;}
+ fdDialog('登记模拟收款',`${fdSelect('orderId','订单',orders.map(o=>[o.id,`${o.number} · ${o.studentName} · 待付 ${fdMoney(FrontDesk.totals(data,o).due)}`]),orderId)}<div class="trial-form-grid">${fdInput('amount','收款金额','number')}${fdSelect('method','收款方式',FrontDesk.methods.map(m=>[m,m]),'现金')}</div>${fdInput('note','备注','text','',false)}<p class="hint">仅登记本地测试收款，不发起线上支付。已收款流水不可删除。</p>`,v=>fdCommit(d=>FrontDesk.pay(d,v)),form=>{const update=()=>{const o=orders.find(o=>o.id===form.elements.orderId.value);form.elements.amount.value=o?fdMoney(FrontDesk.totals(data,o).due):'';};form.elements.orderId.onchange=update;update();});
+}
+function fdBalanceForm(kind){
+ const buckets=FrontDesk.balances(data).filter(b=>b.cents>0);if(!buckets.length){toast('暂无可用金额，请先创建订单并登记收款');return;}
+ fdDialog(kind==='结转'?'课程金额结转':'登记模拟退费',`${fdSelect('bucket','来源课程余额',buckets.map((b,i)=>[String(i),`${b.studentName} · ${b.courseName} · ${data.orders.find(o=>o.id===b.orderId)?.number} · 可用 ${fdMoney(b.cents)}`]))}${kind==='结转'?fdSelect('toCourseId','目标课程',fdCourses()):fdSelect('method','退费方式',FrontDesk.methods.map(m=>[m,m]),'现金')}${fdInput('amount',kind==='结转'?'结转金额':'退费金额','number')}${fdInput('reason','原因')}<p class="hint">按金额处理，不自动换算课时。历史流水保留用于核对。</p>`,v=>fdCommit(d=>{const b=buckets[Number(v.bucket)];if(!b)throw Error('请选择来源余额。');if(kind==='结转')FrontDesk.carry(d,{...v,orderId:b.orderId,fromCourseId:b.courseId});else FrontDesk.refund(d,{...v,orderId:b.orderId,courseId:b.courseId});}));
+}
+function fdPointsForm(studentId=''){
+ fdDialog('调整积分',`${fdSelect('studentId','学员',fdStudents(),studentId)}<p id="fd-points-balance" class="fd-note"></p>${fdSelect('action','积分操作',['增加','扣减','清零'].map(v=>[v,v]),'增加')}${fdInput('amount','积分数量','number','1')}${fdInput('reason','变动原因')}`,v=>fdCommit(d=>FrontDesk.adjustPoints(d,v)),form=>{const update=()=>{$('#fd-points-balance').textContent='当前积分：'+FrontDesk.pointsBalance(data,form.elements.studentId.value);form.elements.amount.disabled=form.elements.action.value==='清零';form.elements.amount.required=!form.elements.amount.disabled;};form.elements.studentId.onchange=update;form.elements.action.onchange=update;update();});
+}
+function fdTransferForm(studentId=''){
+ fdDialog('办理转校',`${fdSelect('studentId','学员',fdStudents(),studentId)}<p class="fd-note" id="fd-old-campus"></p>${fdInput('toCampus','目标校区')}${fdInput('reason','转校原因')}<p class="hint">只变更学员所属校区；金额、积分及历史记录保留。待试听安排需先处理。</p>`,v=>fdCommit(d=>FrontDesk.transferStudent(d,v)),form=>{const update=()=>{$('#fd-old-campus').textContent='原校区：'+(data.students.find(s=>s.id===form.elements.studentId.value)?.campus||'指南针测试校区');};form.elements.studentId.onchange=update;update();});
+}
+function fdPackageForm(id=''){
+ const pack=data.packages.find(p=>p.id===id)||{name:'',items:[],priceCents:0,status:'启用'};
+ fdDialog(id?'编辑套餐':'新增套餐',`${fdInput('name','套餐名称','text',pack.name)}<p class="hint">勾选课程并填写数量。套餐改价不会改变已有订单。</p><div id="fd-package-items">${data.courses.filter(c=>c.status!=='停用'||pack.items.some(i=>i.courseId===c.id)).map(c=>{const item=pack.items.find(i=>i.courseId===c.id);return `<div class="fd-package-row"><label><input type="checkbox" value="${escapeHTML(c.id)}" ${item?'checked':''} data-package-course> ${escapeHTML(c.name)}</label><input type="number" aria-label="${escapeHTML(c.name)}数量" min="1" step="1" value="${item?.quantity||1}" data-package-quantity="${escapeHTML(c.id)}"></div>`;}).join('')}</div><div class="trial-form-grid">${fdInput('price','套餐售价','number',fdMoney(pack.priceCents))}${fdSelect('status','套餐状态',['启用','停用'].map(v=>[v,v]),pack.status)}</div>`,(v,form)=>{const items=[...form.querySelectorAll('[data-package-course]:checked')].map(box=>({courseId:box.value,quantity:[...form.querySelectorAll('[data-package-quantity]')].find(n=>n.dataset.packageQuantity===box.value).value}));fdCommit(d=>FrontDesk.savePackage(d,{...v,id,items}));});
+}
+function fdNoticeForm(id=''){
+ const n=data.notices.find(n=>n.id===id)||{title:'',body:'',type:'公告',audience:'全校',status:'草稿'};
+ fdDialog(id?'编辑公告 / 通知':'新增公告 / 通知',`<div class="trial-form-grid">${fdSelect('type','类型',['公告','通知'].map(v=>[v,v]),n.type)}${fdSelect('status','保存状态',['草稿','已发布','已撤回'].map(v=>[v,v]),n.status)}</div>${fdInput('title','标题','text',n.title)}${fdInput('audience','发布范围','text',n.audience)}<label class="field">正文 *<textarea name="body" required maxlength="10000" rows="8">${escapeHTML(n.body)}</textarea></label><p class="hint">已发布表示此测试站内的发布记录，不发送外部消息。</p>`,v=>fdCommit(d=>FrontDesk.notice(d,{...v,id})));
+}
+function renderStudentImport(){
+ $('#fd-import').innerHTML=`<h2>导入学员 CSV</h2><p class="muted">表头支持：姓名、学号、联系方式、就读课程、学员状态、校区。姓名必填，学号重复时不导入；文件内存在错误时整批停止。</p><div class="toolbar" style="margin-top:18px"><button id="fd-template">下载 CSV 模板</button><label class="field">选择 CSV 文件<input id="fd-file" type="file" accept=".csv,text/csv"></label></div><label class="field">或粘贴 CSV 内容<textarea id="fd-csv" rows="6" placeholder="姓名,学号,联系方式,就读课程,学员状态,校区">${escapeHTML(fdImportText)}</textarea></label><div class="toolbar"><button id="fd-preview">校验并预览</button><button class="primary" id="fd-import-submit" disabled>确认导入</button></div><p id="fd-import-error" class="danger" role="alert"></p><div id="fd-import-preview"></div><h2 style="margin-top:24px">导入历史</h2>${data.importBatches.length?data.importBatches.slice().reverse().map(b=>`<p class="hint">${fdDate(b.at)} · 成功导入 ${b.count} 位学员</p>`).join(''):'<p class="hint">暂无导入记录</p>'}`;
+ fdImportPreview=[];
+ $('#fd-template').onclick=()=>{const csv='\uFEFF姓名,学号,联系方式,就读课程,学员状态,校区\n示例新学员,IMPORT001,测试联系方式,示例英语启蒙,在读,指南针测试校区\n';const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download='学员导入模板.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
+ const invalidate=()=>{fdImportPreview=[];$('#fd-import-submit').disabled=true;$('#fd-import-preview').replaceChildren();};
+ $('#fd-csv').oninput=e=>{fdImportText=e.target.value;invalidate();};
+ $('#fd-file').onchange=async e=>{const file=e.target.files[0];invalidate();try{if(!file)return;if(file.size>1024*1024)throw Error('文件不能超过 1 MB。');if(!file.name.toLowerCase().endsWith('.csv'))throw Error('请选择 CSV 文件。');const text=await file.text();if(!$('#fd-csv'))return;fdImportText=text;$('#fd-csv').value=fdImportText;$('#fd-import-error').textContent='文件已读取，请点击校验并预览。';}catch(error){$('#fd-import-error').textContent=error.message;}};
+ $('#fd-preview').onclick=()=>{invalidate();try{fdImportText=$('#fd-csv').value;if(fdImportText.length>1024*1024)throw Error('内容不能超过 1 MB。');fdImportPreview=FrontDesk.previewImport(data,fdImportText);const errors=fdImportPreview.filter(r=>r.error).length;$('#fd-import-error').textContent=errors?`共 ${fdImportPreview.length} 行，${errors} 行有错误，请修正后重新预览。`:'';$('#fd-import-preview').innerHTML=`<p class="fd-note">共 ${fdImportPreview.length} 行 · ${errors} 行错误 · 预览前 100 行</p><div class="table-wrap"><table><thead><tr><th>行号</th><th>姓名</th><th>学号</th><th>联系方式</th><th>校验</th></tr></thead><tbody>${fdImportPreview.slice(0,100).map(r=>`<tr><td>${r.line}</td><td>${escapeHTML(r.value.name)}</td><td>${escapeHTML(r.value.code)}</td><td>${escapeHTML(r.value.phone)}</td><td class="${r.error?'danger':''}">${escapeHTML(r.error)||'通过'}</td></tr>`).join('')}</tbody></table></div>`;$('#fd-import-submit').disabled=!!errors;}catch(e){$('#fd-import-error').textContent=e.message;}};
+ $('#fd-import-submit').onclick=()=>{if(!fdImportPreview.length)return;try{const draft=structuredClone(data),count=FrontDesk.importStudents(draft,$('#fd-csv').value);if(save(draft)){fdImportText='';renderFrontdesk();toast(`已导入 ${count} 位学员`);}}catch(e){$('#fd-import-error').textContent=e.message;$('#fd-import-submit').disabled=true;}};
+}
