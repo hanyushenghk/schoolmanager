@@ -1,0 +1,26 @@
+const model = require('../public/trial-model.js');
+let checks=0;
+function check(ok,message){if(!ok)throw Error(message);checks++;}
+const row={id:'t1',personId:'students:s1',name:'甲',phone:'test',courseId:'c1',course:'英语',classId:'b1',type:'跟班试听',date:'2026-12-11',start:'10:00',end:'11:00',attendance:'待试听',result:'未转化'};
+check(model.validate(row,[])==='', 'valid trial');
+check(model.validate({...row,end:'09:00'},[])!=='','invalid end time');
+check(model.validate({...row,date:'2026-02-30'},[])!=='','invalid calendar date');
+check(model.validate({...row,classId:''},[])!=='','class required');
+check(model.validate({...row,type:'单独试听',classId:''},[])==='','standalone accepted');
+check(model.validate({...row,result:'转化成功'},[])!=='','cannot convert before attendance');
+check(model.validate({...row,id:'t2',start:'10:30',end:'11:30'},[row])!=='','overlap blocked');
+check(model.validate({...row,id:'t2',start:'11:00',end:'12:00'},[row])==='','adjacent accepted');
+check(model.validate(row,[row])==='','editing self allowed');
+check(model.validate({...row,id:'t2'},[{...row,attendance:'已取消'}])==='','cancelled slot available');
+const repeat={...row,id:'t2',date:'2026-12-12',attendance:'已到课',result:'转化成功'};
+const sameName={...row,id:'t3',personId:'students:s2',attendance:'已到课'};
+const cancelled={...row,id:'t4',personId:'students:s3',attendance:'已取消'};
+const rows=[row,repeat,sameName,cancelled];
+const report=model.conversion(rows)[0];
+check(report.people===2&&report.attended===2&&report.converted===1&&report.rate==='50.0%','dedupe, cancellation, conversion denominator');
+check(model.conversion([row])[0].rate==='—','zero denominator');
+check(model.aggregate(rows).length===3,'same-name distinct IDs');
+check(model.aggregate(rows)[0].total===2,'aggregate repeat visits');
+check(model.filter(rows,{from:'2026-12-12',to:'2026-12-12'}).length===1,'inclusive date range');
+check(model.filter(rows,{attendance:'已取消'}).length===1,'attendance filter');
+console.log(`${checks} trial model checks passed`);
