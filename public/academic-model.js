@@ -40,6 +40,7 @@ const Academic = (() => {
   const ids=participantIds(d,l);ensure(ids.length<=l.capacity,'人数超过课次容量。');for(const id of ids)studentConflict(d,id,l);
  }
  function linked(d,kind,id){
+  if(typeof Teaching!=='undefined'&&Teaching.linked(d,kind,id))return true;
   if(kind==='students')return d.advisors.some(a=>a.studentId===id)||d.enrollments.some(e=>e.studentId===id)||d.bookings.some(b=>b.studentId===id)||d.attendance.some(a=>a.studentId===id)||d.makeups.some(m=>m.studentId===id)||d.lessons.some(l=>(l.studentIds||[]).includes(id));
   if(kind==='classes')return d.lessons.some(l=>l.classId===id)||d.enrollments.some(e=>e.classId===id)||d.advisors.some(a=>a.classId===id)||(d.trials||[]).some(t=>t.classId===id);
   if(kind==='courses'){const c=d.courses.find(c=>c.id===id);return d.classes.some(b=>b.courseId===id||(!b.courseId&&b.course===c?.name))||d.lessons.some(l=>l.courseId===id)||(d.ledger||[]).some(l=>l.courseId===id)||(d.orders||[]).some(o=>o.lines.some(l=>l.courseId===id))||(d.packages||[]).some(p=>p.items.some(i=>i.courseId===id))||(d.trials||[]).some(t=>t.courseId===id);}
