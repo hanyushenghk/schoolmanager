@@ -65,7 +65,7 @@ function openTrialEditor(id){
   const course=data.courses.find(c=>c.id===row.courseId),cls=data.classes.find(c=>c.id===row.classId);
   row.course=course?.name||(row.courseId===r.courseId?r.course:'');row.className=cls?.name||(row.classId&&row.classId===r.classId?r.className:'');
   if(row.classId&&cls&&cls.course!==row.course){$('#trial-error').textContent='所选班级与课程不一致，请重新选择。';return;}
-  const error=TrialModel.validate(row,data.trials);if(error){$('#trial-error').textContent=error;return;}
+  const error=TrialModel.validate(row,data.trials)||Academic.validateTrial(data,row);if(error){$('#trial-error').textContent=error;return;}
   row.createdAt=original?.createdAt||new Date().toISOString();row.updatedAt=new Date().toISOString();
   const next=structuredClone(data);if(id)next.trials=next.trials.map(item=>item.id===id?row:item);else next.trials.push(row);
   if(save(next)){dialog.close();trialTab='detail';renderTrials();toast('试听安排已保存到当前浏览器');}
