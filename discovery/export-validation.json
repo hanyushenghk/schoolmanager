@@ -1,0 +1,22 @@
+{
+  "students": {
+    "expected": 55,
+    "unique_ids": 55
+  },
+  "courses": {
+    "expected": 27,
+    "rows": 27,
+    "distinct_display_keys": 27
+  },
+  "classes": {
+    "expected": 49,
+    "rows": 49,
+    "distinct_display_keys": 49
+  },
+  "leads": {
+    "expected": 49,
+    "rows": 49,
+    "distinct_display_keys": 47
+  },
+  "scope": "Default-filter list snapshots only; details, disabled records and other modules remain incomplete."
+}
