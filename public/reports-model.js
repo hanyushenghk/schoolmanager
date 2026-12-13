@@ -230,8 +230,9 @@ const Reports = (() => {
   }
 
   function cashMetrics(rows) {
-    return [metric('交易笔数', rows.length, '笔'), metric('收费', money(sum(rows, 'income')), '元'),
-      metric('退费', money(sum(rows, 'refund')), '元'), metric('净收款', money(sum(rows, 'net')), '元')];
+    const total = key => rows.every(row => Number.isSafeInteger(row[key])) ? money(sum(rows, key)) : blank;
+    return [metric('交易笔数', rows.length, '笔'), metric('收费', total('income'), '元'),
+      metric('退费', total('refund'), '元'), metric('净收款', total('net'), '元')];
   }
 
   function orders(data) {
@@ -270,7 +271,7 @@ const Reports = (() => {
   const memberScope = '按当前在班关系统计。同一学员在不同班级分别计为在班人次，总人数按学员编号去重。';
   const lessonScope = '按上课日期统计课表上的课次和排课课时，已取消课次单列。';
   const localCashScope = '按前台收费或退费发生日期统计，同笔课程分摊合并。校区取交易或订单记载值，结转、手工收支和商城模拟订单单独核算。';
-  const sourceCashScope = '按导入的原系统收费及退费收据日期统计，金额来自原始流水快照。';
+  const sourceCashScope = '按导入的原系统收据日期统计。若一项金额有缺失，该组合计显示为「—」。';
   const performanceScope = '金额按明确记录的业绩归属汇总，缺失归属列为未分配。';
   const validityScope = '按当前客户名册汇总，有效率为标记有效人数除以全部客户数，转化占比为当前已转化人数除以全部客户数。';
   const referralScope = '统计名册明确登记介绍人的学员，每名学员按编号计一次。';
@@ -306,11 +307,12 @@ const Reports = (() => {
     '收费报表': [
       view('localFees','本机收费流水','method kind month campus',true,localCashScope,localFees,cashMetrics,cashFields),
       view('sourceFees','原系统收费流水','month method kind campus',true,sourceCashScope,sourceFees,cashMetrics,cashFields),
+      view('sourceRefunds','原系统退费汇总表','month method campus',true,sourceCashScope+'仅计入退费收据。',d=>sourceFees(d).filter(row=>row.kind==='退费'),cashMetrics,cashFields),
       view('orders','订单收款进度','status month campus',true,'按订单创建日期筛选，金额反映当前收款进度。已关闭和发生退款的订单不再收取尾款。',orders,orderMetrics,
         [['number','订单号'],['date','创建日期'],['studentName','学员'],['title','项目'],['status','状态'],['totalCents','面额（元）',money],['paid','累计收费（元）',money],['refunded','累计退款（元）',money],['due','可收尾款（元）',money],['campus','校区']])
     ],
     '课消报表': [
-      view('attendance','点名课时','course teacher className campus month status',true,'按上课日期汇总最近一次有效点名，出勤按学员课时累加。课消金额尚无扣费流水。',attendance,attendanceMetrics,
+      view('attendance','点名课时','course teacher className campus month status',true,'按上课日期汇总最近一次有效点名，按学员累加出勤课时。已登记的实际课消金额可在课消汇总表查看。',attendance,attendanceMetrics,
         attendanceFields),
       view('lessons','排课课时','teacher course className campus month',true,lessonScope,lessons,lessonMetrics,lessonFields)
     ],
@@ -335,7 +337,7 @@ const Reports = (() => {
   const balances = typeof ReportBalances !== 'undefined' ? ReportBalances :
     (typeof module !== 'undefined' ? require('./report-balances.js') : null);
   if (balances) {
-    for (const [route, reports] of Object.entries(balances.views(schoolDate))) catalog[route].push(...reports);
+    for (const [route, reports] of Object.entries(balances.views(schoolDate, attendance))) catalog[route].push(...reports);
   }
 
   function views(route) {

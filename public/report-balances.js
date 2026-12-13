@@ -106,7 +106,26 @@ const ReportBalances = (() => {
     }));
   }
 
-  function views(schoolDate) {
+  function consumptionFacts(data, attendance) {
+    const students = new Map((data.students || []).map(student => [student.id, student]));
+    return attendance(data).map(mark => {
+      const student = students.get(mark.studentId);
+      const name = mark.studentName || student?.name || '姓名未提供';
+      const code = student?.code || mark.studentId;
+      const consumptionCents = known(mark, 'consumptionCents');
+      return {...mark, studentName: code ? name + ' · ' + code : name, consumptionCents,
+        amountStatus: consumptionCents === null ? '未提供' : '已核对'};
+    });
+  }
+
+  function consumptionMetrics(rows) {
+    const recorded = rows.filter(row => row.consumptionCents !== null);
+    return [metric('涉及学员', new Set(rows.map(r => r.studentId)).size, '人'),
+      metric('已核对金额', recorded.length ? yuan(sum(recorded, 'consumptionCents')) : '未提供', '元'),
+      metric('金额已核对', recorded.length, '人次'), metric('金额未提供', rows.length - recorded.length, '人次')];
+  }
+
+  function views(schoolDate, attendance) {
     const nameFields = [['name','姓名'],['code','学号'],['campus','校区']];
     const captured = ['captured','名册采集日期'];
     const feeFields = [...nameFields,['status','学员状态'],['remainingTuitionCents','剩余学费（元）',yuan],
@@ -118,6 +137,13 @@ const ReportBalances = (() => {
     const sourceView = (id, label, scope, read, measure, fields) => ({
       id, label, scope: rosterScope + scope, dimensions: ['campus','status'], dated: false, read, measure, fields
     });
+    const consumptionView = {
+      dated: true, read: data => consumptionFacts(data, attendance), measure: consumptionMetrics,
+      scope: '按上课日期统计，每名学员每个课次取最近一次点名。金额仅取点名时登记的已核对课消金额，未填写的人次单列，明确填写的零元计入已核对人次。',
+      fields: [['date','上课日期'],['studentName','学员'],['course','课程'],['className','班级'],
+        ['teacher','任课老师'],['campus','校区'],['status','点名状态'],['consumptionCents','已核对课消（元）',yuan],
+        ['amountStatus','金额登记状态'],['note','点名备注']]
+    };
 
     return {
       '收费报表': [
@@ -134,11 +160,23 @@ const ReportBalances = (() => {
         {id:'courseReceipts',label:'课程实收分摊',dimensions:['course','month','kind','method','campus'],dated:true,
           scope:'按实际收退款发生日期汇总本机课程分摊行，同一交易在合计中只计一次。课程金额结转单独记录。',
           read:data=>courseReceipts(data,schoolDate),measure:paymentMetrics,fields:txFields},
-        {id:'refundSummary',label:'退费汇总表',dimensions:['course','method','month','campus'],dated:true,
+        {id:'refundSummary',label:'本机退费汇总表',dimensions:['course','method','month','campus'],dated:true,
           scope:'按退费登记日汇总本机课程退款，退费金额以正数显示。',read:data=>courseReceipts(data,schoolDate).filter(r=>r.kind==='退费'),
           measure:rows=>[metric('退费交易',new Set(rows.map(r=>r.tx)).size,'笔'),metric('已知退费',knownSum(rows,'refundedCents'),'元')],
           fields:[['date','退费日期'],['number','订单号'],['tx','交易号'],['studentName','学员'],['course','课程'],['method','方式'],
             ['refundedCents','退费（元）',yuan],['reason','退费原因']]},
+        {id:'sourceGoods',label:'原商城物品销量',dimensions:['product','campus','status'],dated:false,
+          scope:'按原商城物品页采集时的累计已售件数汇总。校区沿用商品展示范围。明细中的库存和销量分别取自原表。',
+          read:data=>(data.sourceShopProducts || []).filter(item=>item.type==='物品').map(item=>({
+            product:item.name, campus:item.campusText, status:item.status, sold:known(item,'sold'), stock:known(item,'stock'),
+            captured:item._source?.capturedOn
+          })),
+          measure:rows=>{
+            const knownRows=rows.filter(row=>Number.isSafeInteger(row.sold));
+            return [metric('物品条目',rows.length,'项'),metric('已知累计销量',knownRows.length?sum(knownRows,'sold'):'—','件'),
+              metric('销量未提供',rows.length-knownRows.length,'项')];
+          },
+          fields:[['product','物品名称'],['campus','适用校区'],['status','状态'],['sold','累计已售（件）'],['stock','库存（件）'],['captured','采集日期']]},
         {id:'completedShopSales',label:'物品销售汇总表（模拟）',dimensions:['product','month','provenance'],dated:true,
           scope:'按完成日期统计本机商城模拟订单的商品件数和订单面额。',read:data=>completedShopOrders(data,schoolDate),
           measure:rows=>[metric('已完成订单',rows.length,'单'),metric('商品数量',sum(rows,'quantity'),'件'),
@@ -146,6 +184,8 @@ const ReportBalances = (() => {
             ['product','商品'],['quantity','件数'],['totalCents','模拟面额（元）',yuan],['provenance','记录来源']]}
       ],
       '课消报表': [
+        {...consumptionView, id:'consumptionSummary', label:'课消汇总表', dimensions:['course','month','teacher','className','campus','status']},
+        {...consumptionView, id:'studentConsumption', label:'学员课消明细表', dimensions:['studentName','course','month','className','teacher','campus','status']},
         sourceView('studentFees','学员费用表','剩余数量沿用原计费单位，逐人展示。',rosterBalances,tuitionMetrics,feeFields),
         sourceView('feeWarnings','学员费用预警查询','列出剩余学费≤0元，或有效期在采集当日至其后30天（含）内的学员。两项均满足时只计一人。',
           data=>rosterBalances(data).map(row=>({...row,reasons:warningReasons(row).join('、')})).filter(row=>row.reasons),

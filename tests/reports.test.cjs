@@ -111,4 +111,101 @@ for (const route of Reports.routes) {
   }
 }
 check(JSON.stringify(data),original);
+// Exercise the editor's change and submit handlers with a small in-memory form and localStorage.
+function recordEditor(d) {
+  const vm = require('node:vm');
+  const fs = require('node:fs');
+  const controls = new Map(), nodes = new Map();
+  let saved = JSON.stringify({...d, courses:[], classes:[]});
+  const element = () => ({
+    classList:{toggle(){}}, style:{}, close(){}, showModal(){},
+    append(child) { if (child.name) controls.set(child.name,child); }
+  });
+  function select(selector) {
+    if (!nodes.has(selector)) nodes.set(selector,element());
+    return nodes.get(selector);
+  }
+  const form = select('#record-form');
+  form.elements = {namedItem:key=>controls.get(key)};
+  const collection = {collections:[],migrate:v=>v};
+  const context = vm.createContext({
+    document:{querySelector:select,querySelectorAll:()=>[],createElement:element},
+    localStorage:{getItem:()=>saved,setItem:(_,value)=>{saved=value;}},
+    fetch:()=>new Promise(()=>{}), setTimeout(){}, clearTimeout(){}, structuredClone,
+    crypto:require('node:crypto').webcrypto, Reports, FrontDesk:collection,
+    Academic:{...collection,today:()=> '2026-12-13'}, Teaching:collection, Finance:collection, Family:collection,
+    frontdeskRoutes:[],academicRoutes:[],teachingRoutes:[],financeRoutes:[],familyRoutes:[],reportRoutes:[],
+    FormData:class {
+      constructor() {
+        return Array.from(controls,([key,field])=>[key,field.value]).filter(([key])=>!controls.get(key).disabled);
+      }
+    }
+  });
+  vm.runInContext(fs.readFileSync(require.resolve('../public/app.js'),'utf8'),context);
+  return {
+    open(kind,id) {
+      controls.clear();
+      const existing=JSON.parse(saved)[kind].find(row=>row.id===id);
+      controls.set('name',{value:existing?.name||'测试客户'});
+      controls.set('status',{value:existing?.status||(kind==='leads'?'待跟进':'在读')});
+      if (kind==='students') controls.set('campus',{value:''});
+      Object.assign(context,{editorKind:kind,editorId:id});
+      vm.runInContext('current=editorKind; openEditor(editorId)',context);
+    },
+    field:key=>controls.get(key),
+    status(value) { const field=controls.get('status'); field.value=value; field.onchange(); },
+    save() { form.onsubmit({preventDefault(){},target:form}); return JSON.parse(saved); }
+  };
+}
+const editor = recordEditor({
+  students:[{id:'a',name:'有报名日期',status:'在读'}, {id:'b',name:'无报名日期',status:'在读'}],
+  leads:[
+    {id:'c',name:'待转化',status:'沟通中'}, {id:'d',name:'历史转化',status:'转化成功'},
+    {id:'e',name:'已转化未知日期',status:'已转化'}, {id:'f',name:'有时间戳',status:'待跟进',createdOn:'2026-02-28T17:00:00Z'}
+  ],
+  reportRecordFacts:[
+    {kind:'students',recordId:'a',registeredOn:'2026-01-31'},
+    {kind:'leads',recordId:'d',createdOn:'2026-02-01',convertedOn:'2026-02-05'}
+  ]
+});
+editor.open('students','b');
+check(editor.field('registeredOn').value,'');
+check('registeredOn' in editor.save().students[1],false);
+editor.open('students','a');
+check(editor.field('registeredOn').value,'2026-01-31');
+check('registeredOn' in editor.save().students[0],false);
+editor.open('students','a');
+editor.field('registeredOn').value='2026-01-25';
+const correctedStudent=editor.save();
+check(correctedStudent.reportRecordFacts[0].registeredOn,'2026-01-31');
+check(values(Reports.run(correctedStudent,'学员分析报表',{view:'registrations',from:'2026-01-25',to:'2026-01-25'}))[0],1);
+editor.open('leads','d');
+check(editor.field('convertedOn').value,'2026-02-05');
+check('convertedOn' in editor.save().leads[1],false);
+editor.open('leads','e');
+check(editor.field('convertedOn').value,'');
+check('convertedOn' in editor.save().leads[2],false);
+editor.open('leads','f');
+check(editor.field('createdOn').value,'2026-03-01');
+check(editor.save().leads[3].createdOn,'2026-02-28T17:00:00Z');
+
+editor.open('leads','c');
+check(editor.field('convertedOn').disabled,true);
+editor.status('已转化');
+check(editor.field('convertedOn').value,'2026-12-13');
+editor.field('convertedOn').value='2026-12-10';
+editor.field('createdOn').value='2026-10-28';
+const convertedLead=editor.save();
+check(convertedLead.leads[0].createdOn,'2026-10-28');
+check(values(Reports.run(convertedLead,'招生分析报表',{view:'leadConversions',from:'2026-12-10',to:'2026-12-10'})),[1]);
+editor.open('leads');
+check(editor.field('createdOn').value,'2026-12-13');
+editor.status('已转化');
+editor.status('待跟进');
+check('convertedOn' in editor.save().leads.at(-1),false);
+editor.open('leads');
+editor.status('已转化');
+check(editor.save().leads.at(-1).convertedOn,'2026-12-13');
+editor.open('students');
+check(editor.save().students.at(-1).registeredOn,'2026-12-13');
 console.log(count+' report checks passed');

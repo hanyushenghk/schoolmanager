@@ -33,19 +33,97 @@ function dashboard(){const entries=Object.entries(schema);$('#main').innerHTML=`
 function tableView(){const s=schema[current];const options=[...new Set([...s.fields.find(f=>f[0]==='status')[2],...data[current].map(r=>r.status).filter(Boolean)])];$('#main').innerHTML=`<div class="title-row"><div><div class="eyebrow">SCHOOL MANAGEMENT</div><h1>${s.title}</h1><p class="muted">管理当前浏览器中的${s.label}记录</p></div><button class="primary" id="add">＋ 新增${s.label}</button></div><section class="card"><div class="toolbar"><input id="search" aria-label="搜索记录" placeholder="输入姓名、名称或其他关键词搜索" value="${escapeHTML(query)}"><select id="status-filter" aria-label="筛选状态"><option value="">全部状态</option>${options.map(o=>`<option ${o===statusFilter?'selected':''}>${escapeHTML(o)}</option>`).join('')}</select><button id="export">导出当前列表</button></div><div class="table-wrap"><table><thead><tr>${s.fields.map(f=>`<th>${f[1]}</th>`).join('')}<th>操作</th></tr></thead><tbody id="rows"></tbody></table></div><div class="table-footer"><span id="count"></span><span>本机数据 · 自动保存</span></div></section>`;$('#search').oninput=e=>{query=e.target.value;renderRows();};$('#status-filter').onchange=e=>{statusFilter=e.target.value;renderRows();};$('#add').onclick=()=>openEditor();$('#export').onclick=()=>download(filtered(),current+'-test.json');renderRows();}
 function filtered(){return data[current].filter(r=>(!statusFilter||r.status===statusFilter)&&schema[current].fields.some(([key])=>String(r[key]||'').toLowerCase().includes(query.trim().toLowerCase())));}
 function renderRows(){const s=schema[current],rows=filtered();$('#rows').innerHTML=rows.map(r=>`<tr>${s.fields.map(([key])=>`<td>${key==='status'?`<span class="tag">${escapeHTML(r[key])}</span>`:escapeHTML(r[key])||'—'}</td>`).join('')}<td><button data-edit="${escapeHTML(r.id)}">编辑</button><button class="danger" data-delete="${escapeHTML(r.id)}">删除</button></td></tr>`).join('')||`<tr><td colspan="${s.fields.length+1}" class="empty">没有匹配记录，请调整筛选或新增记录。</td></tr>`;$('#count').textContent=`显示 ${rows.length} 条 / 共 ${data[current].length} 条`;document.querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>openEditor(b.dataset.edit));document.querySelectorAll('[data-delete]').forEach(b=>b.onclick=()=>{const record=data[current].find(r=>r.id===b.dataset.delete);if(FrontDesk.linked(data,current,record.id)||Academic.linked(data,current,record.id)||Teaching.linked(data,current,record.id)||Finance.linked(data,current,record.id)||Family.linked(data,current,record.id)){toast('该记录已有业务关联，不能删除；可改为停课或停用');return;}if(confirm('删除测试记录「'+record.name+'」？')){const next=structuredClone(data);next[current]=next[current].filter(r=>r.id!==record.id);if(save(next)){renderRows();toast('已删除测试记录');}}});}
-function openEditor(id){editing=id||null;const s=schema[current],r=data[current].find(r=>r.id===id)||{};$('#editor-title').textContent=(id?'编辑':'新增')+s.label;$('#form-error').textContent='';$('#fields').innerHTML=s.fields.map(([key,label,type])=>`<label class="field">${label}${key==='name'?' *':''}${Array.isArray(type)?`<select name="${key}">${(id&&!type.includes(r[key])?[r[key]??'',...type]:type).map(o=>`<option value="${escapeHTML(o)}" ${String(r[key]??'')===String(o)?'selected':''}>${escapeHTML(o)||'未提供'}</option>`).join('')}</select>`:`<input name="${key}" ${key==='name'?'required':''} maxlength="120" type="${type==='number'?'number':'text'}" ${type==='number'?'min="0" step="0.01"':''} value="${escapeHTML(r[key])}">`}</label>`).join('');if(!id && (current==='students'||current==='leads')){
- const isStudent=current==='students';
- const dateField=document.createElement('label');
- dateField.className='field';
- dateField.textContent=isStudent?'报名日期':'录入日期';
- const input=document.createElement('input');
- input.type='date';
- input.name=isStudent?'registeredOn':'createdOn';
- input.value=Academic.today();
- dateField.append(input);
- $('#fields').append(dateField);
-}if(current==='students'&&id){const campus=$('#record-form').elements.namedItem('campus');campus.disabled=true;campus.title='请通过转校管理变更校区';}$('#editor').showModal();}
-$('#record-form').onsubmit=e=>{e.preventDefault();const record=Object.fromEntries(new FormData(e.target));for(const key in record)record[key]=record[key].trim();if(!record.name){$('#form-error').textContent='请输入名称。';return;}if(current==='students'&&record.code&&data.students.some(r=>r.code===record.code&&r.id!==editing)){$('#form-error').textContent='学号已存在，请使用其他学号。';return;}record.id=editing||crypto.randomUUID();const next=structuredClone(data);if(editing)next[current]=next[current].map(r=>r.id===editing?{...r,...record}:r);else next[current].push(record);if(save(next)){$('#editor').close();render();toast('已保存到当前浏览器');}};
+const recordDateFields = {
+ students: [['registeredOn','报名日期']],
+ leads: [['createdOn','录入日期'],['convertedOn','转化日期']]
+};
+
+function displayRecordDate(value) {
+ if (typeof value !== 'string') return '';
+ if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
+ if (!/^\d{4}-\d{2}-\d{2}T/.test(value)) return '';
+ if (!/([+-]\d{2}:?\d{2}|Z)$/i.test(value)) return value.slice(0,10);
+ const instant = Date.parse(value);
+ return Number.isFinite(instant)
+  ? new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'}).format(instant)
+  : '';
+}
+
+function addRecordDates(kind, record) {
+ const fields = recordDateFields[kind];
+ if (!fields) return;
+ const fact = record && data.reportRecordFacts.findLast(f => f.kind === kind && f.recordId === record.id);
+ const form = $('#record-form');
+ for (const [key, label] of fields) {
+  const field = document.createElement('label');
+  field.className = 'field';
+  field.textContent = label;
+  const input = document.createElement('input');
+  input.type = 'date';
+  input.name = key;
+  const importedDate = displayRecordDate(fact?.[key]);
+  const initial = record ? displayRecordDate(record[key] || fact?.[key]) : key === 'convertedOn' ? '' : Academic.today();
+  input.value = initial;
+  input.defaultValue = input.value;
+  field.append(input);
+  if (importedDate) {
+   const hint = document.createElement('small');
+   hint.className = 'hint';
+   hint.textContent = '清空后沿用原系统日期 ' + importedDate;
+   field.append(hint);
+  }
+  $('#fields').append(field);
+ }
+ if (kind !== 'leads') return;
+ const converted = status => ['已转化','转化成功'].includes(status);
+ const status = form.elements.namedItem('status');
+ const date = form.elements.namedItem('convertedOn');
+ function updateConversion() {
+  const marked = converted(status.value);
+  const newConversion = marked && !converted(record?.status) && !date.defaultValue;
+  date.disabled = !marked && !date.defaultValue;
+  date.required = newConversion;
+  if (date.disabled) date.value = '';
+  else if (newConversion && !date.value) date.value = Academic.today();
+ }
+ status.onchange = updateConversion;
+ updateConversion();
+}
+
+function openEditor(id) {
+ editing=id||null;
+ const s=schema[current],record=data[current].find(row=>row.id===id),r=record||{};
+ $('#editor-title').textContent=(id?'编辑':'新增')+s.label;
+ $('#form-error').textContent='';
+ $('#fields').innerHTML=s.fields.map(([key,label,type])=>`<label class="field">${label}${key==='name'?' *':''}${Array.isArray(type)?`<select name="${key}">${(id&&!type.includes(r[key])?[r[key]??'',...type]:type).map(o=>`<option value="${escapeHTML(o)}" ${String(r[key]??'')===String(o)?'selected':''}>${escapeHTML(o)||'未提供'}</option>`).join('')}</select>`:`<input name="${key}" ${key==='name'?'required':''} maxlength="120" type="${type==='number'?'number':'text'}" ${type==='number'?'min="0" step="0.01"':''} value="${escapeHTML(r[key])}">`}</label>`).join('');
+ addRecordDates(current,record);
+ if(current==='students'&&id){
+  const campus=$('#record-form').elements.namedItem('campus');
+  campus.disabled=true;
+  campus.title='请通过转校管理变更校区';
+ }
+ $('#editor').showModal();
+}
+
+$('#record-form').onsubmit=e=>{
+ e.preventDefault();
+ const record=Object.fromEntries(new FormData(e.target));
+ for(const key in record) record[key]=record[key].trim();
+ for (const [key] of recordDateFields[current] || []) {
+  const field = e.target.elements.namedItem(key);
+  if (editing && field.value === field.defaultValue || !editing && !field.value) delete record[key];
+ }
+ if(!record.name){$('#form-error').textContent='请输入名称。';return;}
+ if(current==='students'&&record.code&&data.students.some(r=>r.code===record.code&&r.id!==editing)){
+  $('#form-error').textContent='学号已存在，请使用其他学号。';
+  return;
+ }
+ record.id=editing||crypto.randomUUID();
+ const next=structuredClone(data);
+ if(editing) next[current]=next[current].map(r=>r.id===editing?{...r,...record}:r);
+ else next[current].push(record);
+ if(save(next)){$('#editor').close();render();toast('已保存到当前浏览器');}
+};
 function download(value,name){const url=URL.createObjectURL(new Blob([JSON.stringify(value,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);toast('已导出测试数据');}
 $('#close').onclick=$('#cancel').onclick=()=>$('#editor').close();$('#home').onclick=()=>navigate('');$('.brand').onclick=e=>{e.preventDefault();navigate('');};
 fetch('modules.json').then(r=>{if(!r.ok)throw Error('菜单加载失败');return r.json();}).then(m=>{modules=m;renderNav();}).catch(()=>toast('功能菜单加载失败，请刷新页面'));render();

@@ -20,7 +20,15 @@ const Academic = (() => {
  const activeMembers=(d,id)=>d.enrollments.filter(e=>e.classId===id&&e.status==='在班');
  const overlap=(a,b)=>a.date===b.date&&a.start<b.end&&b.start<a.end;
  function participantIds(d,l){return [...new Set([...(l.studentIds||[]),...d.bookings.filter(b=>b.lessonId===l.id&&b.status==='已预约').map(b=>b.studentId),...d.makeups.filter(m=>m.lessonId===l.id&&m.status!=='已取消').map(m=>m.studentId)])];}
- function roster(d,id){const l=getLesson(d,id);return [...new Set([...participantIds(d,l),...d.attendance.filter(a=>a.lessonId===id).map(a=>a.studentId)])].map(studentId=>{const s=getStudent(d,studentId),a=d.attendance.find(a=>a.lessonId===id&&a.studentId===studentId);return {...s,attendanceStatus:a?.status||'未点名',attendanceId:a?.id||'',via:d.makeups.some(m=>m.lessonId===id&&m.studentId===studentId&&m.status!=='已取消')?'补课':(l.studentIds||[]).includes(studentId)?'班级':d.bookings.some(b=>b.lessonId===id&&b.studentId===studentId&&b.status==='已预约')?'约课':'历史点名'};});}
+ function latestAttendance(d,lessonId,studentId){
+  let latest;
+  for(const record of d.attendance){
+   if(record.lessonId!==lessonId||record.studentId!==studentId)continue;
+   if(!latest||String(record.updatedAt||'')>=String(latest.updatedAt||''))latest=record;
+  }
+  return latest;
+ }
+ function roster(d,id){const l=getLesson(d,id);return [...new Set([...participantIds(d,l),...d.attendance.filter(a=>a.lessonId===id).map(a=>a.studentId)])].map(studentId=>{const s=getStudent(d,studentId),a=latestAttendance(d,id,studentId);return {...s,attendanceStatus:a?.status||'未点名',attendanceId:a?.id||'',via:d.makeups.some(m=>m.lessonId===id&&m.studentId===studentId&&m.status!=='已取消')?'补课':(l.studentIds||[]).includes(studentId)?'班级':d.bookings.some(b=>b.lessonId===id&&b.studentId===studentId&&b.status==='已预约')?'约课':'历史点名'};});}
  function studentConflict(d,studentId,l,ignoreId=l.id){
   ensure(!d.lessons.some(x=>x.id!==ignoreId&&x.status!=='已取消'&&overlap(l,x)&&participantIds(d,x).includes(studentId)),'学员在该时段已有其他课次。');
   ensure(!(d.trials||[]).some(t=>t.personId==='students:'+studentId&&t.attendance!=='已取消'&&overlap(l,t)),'学员在该时段已有试听。');
@@ -82,11 +90,34 @@ const Academic = (() => {
  function cancelLesson(d,id){const l=activeLesson(d,id);ensure(typeof Family==='undefined'||!Family.linked(d,'lessons',id),'课次已有家校点评或评价，不能取消。');ensure(!d.attendance.some(a=>a.lessonId===id),'已点名课次不能取消。');l.status='已取消';l.cancelledAt=now();for(const b of d.bookings.filter(b=>b.lessonId===id&&b.status==='已预约')){b.status='已取消';b.cancelledAt=now();}for(const m of d.makeups.filter(m=>m.lessonId===id&&m.status==='待补课')){m.status='已取消';m.cancelledAt=now();}return l;}
  function book(d,v){const l=activeLesson(d,v.lessonId),s=activeStudent(d,v.studentId);ensure(l.date+'T'+l.end>wallNow(),'已结束课次不能约课。');ensure(!d.attendance.some(a=>a.lessonId===l.id),'已点名课次不能新增约课。');ensure(!participantIds(d,l).includes(s.id),'学员已在该课次名单。');ensure(participantIds(d,l).length<l.capacity,'课次已满。');studentConflict(d,s.id,l);const b={id:uid(),lessonId:l.id,studentId:s.id,studentName:s.name,status:'已预约',at:now()};d.bookings.push(b);return b;}
  function cancelBooking(d,id){const b=d.bookings.find(b=>b.id===id&&b.status==='已预约');ensure(b,'有效约课记录不存在。');ensure(!d.attendance.some(a=>a.lessonId===b.lessonId&&a.studentId===b.studentId),'已点名约课不能取消。');b.status='已取消';b.cancelledAt=now();return b;}
+ function consumptionAmountCents(value){
+  const amount=text(value);
+  if(!amount)return null;
+  decimal(amount,'已核对课消金额');
+  const [whole,fraction='']=amount.split('.');
+  return Number(whole)*100+Number(fraction.padEnd(2,'0'));
+ }
+ function saveAttendanceRecord(d,record,previous){
+  if(!previous){d.attendance.push(record);return record;}
+  const entry={status:previous.status,hours:previous.hours,note:previous.note,at:previous.updatedAt};
+  if(Object.hasOwn(previous,'consumptionCents'))entry.consumptionCents=previous.consumptionCents;
+  record.history=[...(previous.history||[]),entry];
+  d.attendance[d.attendance.indexOf(previous)]=record;
+  return record;
+ }
+ function setConsumptionAmount(d,lessonId,studentId,value){
+  const previous=latestAttendance(d,lessonId,studentId);
+  ensure(previous,'请先为该学员点名。');
+  const cents=consumptionAmountCents(value);
+  if(cents===(previous.consumptionCents??null))return previous;
+  return saveAttendanceRecord(d,{...previous,consumptionCents:cents,updatedAt:now()},previous);
+ }
  function markAttendance(d,v){
-  const l=activeLesson(d,v.lessonId);ensure(l.date+'T'+l.start<=wallNow(),'课次尚未开始，不能点名。');ensure(participantIds(d,l).includes(v.studentId),'学员不在本课次名单中。');ensure(attendanceStatuses.includes(v.status),'点名状态无效。');const s=getStudent(d,v.studentId),old=d.attendance.find(a=>a.lessonId===l.id&&a.studentId===s.id);
+  const l=activeLesson(d,v.lessonId);ensure(l.date+'T'+l.start<=wallNow(),'课次尚未开始，不能点名。');ensure(participantIds(d,l).includes(v.studentId),'学员不在本课次名单中。');ensure(attendanceStatuses.includes(v.status),'点名状态无效。');const s=getStudent(d,v.studentId),old=latestAttendance(d,l.id,s.id);
   if(old&&v.status==='出勤')ensure(!d.makeups.some(m=>m.attendanceId===old.id&&m.status!=='已取消'),'已安排补课，请先取消补课后改为出勤。');
   const a={...old,id:old?.id||uid(),lessonId:l.id,classId:l.classId,courseId:l.courseId,studentId:s.id,studentName:s.name,status:v.status,hours:v.status==='出勤'?l.hours:0,note:text(v.note),updatedAt:now()};
-  if(old){a.history=[...(old.history||[]),{status:old.status,hours:old.hours,note:old.note,at:old.updatedAt}];d.attendance[d.attendance.indexOf(old)]=a;}else d.attendance.push(a);
+  if(Object.hasOwn(v,'consumptionAmount'))a.consumptionCents=consumptionAmountCents(v.consumptionAmount);
+  saveAttendanceRecord(d,a,old);
   for(const m of d.makeups.filter(m=>m.lessonId===l.id&&m.studentId===s.id&&m.status!=='已取消')){m.status=v.status==='出勤'?'已完成':'待补课';m.completedAt=v.status==='出勤'?now():'';}return a;
  }
  function planMakeup(d,v){
@@ -100,6 +131,6 @@ const Academic = (() => {
  function saveItem(d,v){const old=v.id?d.items.find(i=>i.id===v.id):null;ensure(!v.id||old,'物品不存在。');const name=text(v.name),code=text(v.code),unit=text(v.unit);ensure(name&&unit,'请输入物品名称和单位。');ensure(!code||!d.items.some(i=>i.id!==v.id&&i.code===code),'物品编号重复。');decimal(v.price,'物品单价');if(text(v.purchasePrice))decimal(v.purchasePrice,'进价');ensure(['启用','停用'].includes(v.status),'物品状态无效。');if(old&&old.unit!==unit)ensure(!d.stockMoves.some(m=>m.itemId===old.id),'已有库存流水，不能修改单位。');const item={...old,id:old?.id||uid(),name,code,unit,price:text(v.price),category:text(v.category),spec:text(v.spec),purchasePrice:text(v.purchasePrice),status:v.status,updatedAt:now()};if(old)d.items[d.items.indexOf(old)]=item;else d.items.push(item);return item;}
  function stock(d,id){return d.stockMoves.filter(m=>m.itemId===id).reduce((n,m)=>n+m.delta,0);}
  function moveStock(d,v){const item=d.items.find(i=>i.id===v.itemId&&i.status==='启用');ensure(item,'请选择启用物品。');ensure(['入库','出库'].includes(v.kind),'库存操作无效。');const quantity=integer(v.quantity,1,1000000),delta=v.kind==='入库'?quantity:-quantity;ensure(text(v.note),'请填写库存变动原因。');ensure(stock(d,item.id)+delta>=0,'库存不足。');const m={id:uid(),itemId:item.id,itemName:item.name,unit:item.unit,kind:v.kind,quantity,delta,note:text(v.note),at:now()};d.stockMoves.push(m);return m;}
- return {collections,attendanceStatuses,migrate,today,validateTrial,classCourse,activeMembers,roster,linked,saveCourse,saveClass,remove,enroll,leave,saveLesson,cancelLesson,book,cancelBooking,markAttendance,planMakeup,cancelMakeup,saveAdvisor,cancelAdvisor,saveItem,moveStock,stock};
+ return {collections,attendanceStatuses,migrate,today,validateTrial,classCourse,activeMembers,roster,linked,saveCourse,saveClass,remove,enroll,leave,saveLesson,cancelLesson,book,cancelBooking,markAttendance,setConsumptionAmount,planMakeup,cancelMakeup,saveAdvisor,cancelAdvisor,saveItem,moveStock,stock};
 })();
 if(typeof module!=='undefined')module.exports=Academic;

@@ -110,6 +110,13 @@ function renderReports() {
 function renderLiveReport() {
   const state = reportState;
   const views = Reports.views(state.route);
+  if (!state.view && state.route === '收费报表' && data.sourceFinanceRecords?.some(row => ['收费','退费'].includes(row.category))) {
+    state.view = 'sourceFees';
+  }
+  if (!state.view && state.route === '课消报表' && !data.attendance?.length &&
+      data.reportRecordFacts?.some(row => row.kind === 'students' && Number.isSafeInteger(row.remainingTuitionCents))) {
+    state.view = 'studentFees';
+  }
   const selectedView = views.find(item => item.id === state.view) || views[0];
   state.view = selectedView.id;
   if (!selectedView.dimensions.some(item => item.id === state.dimension)) {

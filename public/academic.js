@@ -117,10 +117,46 @@ function acBookingForm(){
  acDialog('新增约课',`${fdSelect('studentId','学员',acStudents())}${fdSelect('lessonId','课次',lessons.map(l=>[l.id,acLessonLabel(l)]))}<p id="academic-availability" class="fd-note">请选择课次查看人数。</p><p class="hint">在班学员已计入本班课次，无需重复预约；已停课、结业学员不可约课。</p>`,v=>acCommit(d=>Academic.book(d,v)),form=>{form.elements.lessonId.onchange=()=>{const l=lessons.find(l=>l.id===form.elements.lessonId.value);$('#academic-availability').textContent=l?`当前 ${Academic.roster(data,l.id).length} 人 / 上限 ${l.capacity} 人`:'请选择课次。';};});
 }
 function acAttendanceForm(lessonId){
- const lesson=data.lessons.find(l=>l.id===lessonId);if(!lesson||lesson.status==='已取消'){toast('该课次已取消或不存在');return;}
+ const lesson=data.lessons.find(l=>l.id===lessonId);
+ if(!lesson||lesson.status==='已取消'){toast('该课次已取消或不存在');return;}
  const roster=Academic.roster(data,lessonId);
- acDialog('课次点名',`<p class="fd-note">${escapeHTML(acLessonLabel(lesson))} · ${lesson.hours} 课时。修改原记录不会重复累计；仅记录教学到课，不处理费用。</p><div class="table-wrap"><table><thead><tr><th>学员</th><th>来源</th><th>点名状态</th><th>备注</th></tr></thead><tbody>${roster.map(s=>{const a=data.attendance.find(a=>a.lessonId===lessonId&&a.studentId===s.id);return `<tr><td>${escapeHTML(s.name)}</td><td>${escapeHTML(s.via)}</td><td><select ${s.via==='历史点名'?'disabled':''} data-student="${escapeHTML(s.id)}" aria-label="${escapeHTML(s.name)}点名状态"><option value="">未点名</option>${fdOptions(['出勤','请假','缺席'].map(v=>[v,v]),a?.status||'')}</select></td><td><input ${s.via==='历史点名'?'disabled':''} data-attendance-note="${escapeHTML(s.id)}" aria-label="${escapeHTML(s.name)}点名备注" maxlength="300" value="${escapeHTML(a?.note)}"></td></tr>`;}).join('')||'<tr><td colspan="4">暂无学员，请先安排入班或约课。</td></tr>'}</tbody></table></div><p class="hint">课次开始后才可保存点名。保留“未点名”的学员不会新增记录；已有记录请直接选择修正后的状态。</p>`,roster.length?(v,form)=>acCommit(d=>{
-  let changed=0;for(const select of form.querySelectorAll('[data-student]')){if(select.disabled||!select.value)continue;const note=[...form.querySelectorAll('[data-attendance-note]')].find(n=>n.dataset.attendanceNote===select.dataset.student)?.value||'';const prior=d.attendance.find(a=>a.lessonId===lessonId&&a.studentId===select.dataset.student);if(prior&&prior.status===select.value&&(prior.note||'')===note)continue;Academic.markAttendance(d,{lessonId,studentId:select.dataset.student,status:select.value,note});changed++;}if(!changed)throw Error('请新增点名或修改已有状态、备注后保存。');
+ const records=new Map(data.attendance.map(record=>[record.id,record]));
+ const rows=roster.map(s=>{
+  const record=records.get(s.attendanceId);
+  const disabled=s.via==='历史点名'?'disabled':'';
+  const amount=Number.isSafeInteger(record?.consumptionCents)?(record.consumptionCents/100).toFixed(2):'';
+  return `<tr><td>${escapeHTML(s.name)}</td><td>${escapeHTML(s.via)}</td>
+   <td><select ${disabled} data-student="${escapeHTML(s.id)}" aria-label="${escapeHTML(s.name)}点名状态"><option value="">未点名</option>${fdOptions(['出勤','请假','缺席'].map(v=>[v,v]),record?.status||'')}</select></td>
+   <td><input type="text" inputmode="decimal" data-consumption-amount aria-label="${escapeHTML(s.name)}已核对课消金额（元）" placeholder="未提供" value="${amount}"></td>
+   <td><input ${disabled} data-attendance-note="${escapeHTML(s.id)}" aria-label="${escapeHTML(s.name)}点名备注" maxlength="300" value="${escapeHTML(record?.note)}"></td></tr>`;
+ }).join('');
+ const html=`<p class="fd-note">${escapeHTML(acLessonLabel(lesson))} · ${lesson.hours} 课时。课次开始后可点名，修改记录时保留历史。</p>
+  <div class="table-wrap"><table><thead><tr><th>学员</th><th>来源</th><th>点名状态</th><th>已核对课消金额（元）</th><th>备注</th></tr></thead><tbody>${rows||'<tr><td colspan="5">暂无学员，请先安排入班或约课。</td></tr>'}</tbody></table></div>
+  <p class="hint">金额选填，仅用于课消报表。请填写本课次该学员实际已核对的金额，精确至分。留空表示未提供，填写 0 表示已核对为零。清空原金额并保存，即可撤销该金额。</p>`;
+ acDialog('课次点名',html,roster.length?(v,form)=>acCommit(d=>{
+  let changed=0;
+  for(const select of form.querySelectorAll('[data-student]')){
+   const row=select.closest('tr');
+   const amount=row.querySelector('[data-consumption-amount]');
+   const amountChanged=amount.value!==amount.defaultValue;
+   if(!select.value){
+    if(amountChanged)throw Error('请先选择该学员的点名状态，再登记课消金额。');
+    continue;
+   }
+   const studentId=select.dataset.student;
+   const student=roster.find(s=>s.id===studentId);
+   const prior=records.get(student.attendanceId);
+   const note=row.querySelector('[data-attendance-note]').value;
+   if(!select.disabled&&(!prior||prior.status!==select.value||(prior.note||'')!==note)){
+    const mark={lessonId,studentId,status:select.value,note};
+    if(amountChanged)mark.consumptionAmount=amount.value;
+    Academic.markAttendance(d,mark);
+   }else if(amountChanged){
+    Academic.setConsumptionAmount(d,lessonId,studentId,amount.value);
+   }else continue;
+   changed++;
+  }
+  if(!changed)throw Error('请新增点名或修改点名状态、备注、已核对课消金额后保存。');
  },'点名记录已保存'):null);
 }
 function acMakeupForm(attendanceId=''){
